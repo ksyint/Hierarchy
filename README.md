@@ -66,7 +66,7 @@ docker compose run --rm --entrypoint scripts/smoke.sh koscope data/annotated.jso
 | `exaone-2.4b` | LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct |
 | `qwen3-4b` | Qwen/Qwen3-4B |
 
-Weights download on first use. `--local-model DIR --offline` uses a local copy.
+Weights download on first use. If a download stalls outside Docker, set `HF_HUB_DISABLE_XET=1`; the image already does. `--local-model DIR --offline` uses a local copy.
 
 ## Settings
 

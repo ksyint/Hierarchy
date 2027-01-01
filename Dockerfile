@@ -8,5 +8,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt pytest
 
 COPY . .
+# Plain HTTPS downloads resume on unstable networks, where the default Xet transfer can stall.
+ENV HF_HUB_DISABLE_XET=1
 ENTRYPOINT ["python", "koscope.py"]
 CMD ["--help"]
