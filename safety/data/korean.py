@@ -160,42 +160,53 @@ def stratum(row):
 
 
 def split_groups(groups, seed=42, fractions=None):
-    """Allocate whole groups toward stratified targets and preserve level coverage."""
+    """Allocate whole groups toward stratified targets. Every split is filled, with all levels where the data allow."""
     fractions = fractions or split_fractions()
     rng = random.Random(seed)
     groups = list(groups)
     rng.shuffle(groups)
     groups.sort(key=len, reverse=True)
     totals = Counter(stratum(row) for group in groups for row in group)
-    remaining = Counter(level for group in groups for level in {row['level'] for row in group})
-    if any(remaining[level] < len(fractions) for level in (1, 2, 3)):
-        raise ValueError('Each level needs at least four independent prompt groups for four disjoint splits.')
+    if len(groups) < len(fractions):
+        raise ValueError(f'{len(groups)} independent prompt groups cannot fill {len(fractions)} disjoint splits. '
+                         'Skip prepare and pass the annotated file to train --data, which holds out its own validation.')
+
+    def members(group):
+        return {0, *(row['level'] for row in group)}  # 0 stands for any level and keeps every split nonempty
+
+    remaining = Counter(level for group in groups for level in members(group))
+    required = [level for level in (0, 1, 2, 3) if remaining[level] >= len(fractions)]
     splits = {name: [] for name in fractions}
     counts = {name: Counter() for name in splits}
     coverage = {name: set() for name in splits}
     for group in groups:
-        levels = {row['level'] for row in group}
+        levels = members(group)
         additions = Counter(stratum(row) for row in group)
         remaining.subtract(levels)
+
+        def fills(name):
+            return all(sum(level not in (seen | levels if split == name else seen)
+                           for split, seen in coverage.items()) <= remaining[level] for level in required)
+
+        candidates = [name for name in fractions if fills(name)]
+        if not candidates:  # connected prompts tie several levels together
+            required = [0]
+            candidates = [name for name in fractions if fills(name)]
         scores = {}
-        for name, fraction in fractions.items():
-            missing = {level: sum(level not in (seen | levels if split == name else seen)
-                                  for split, seen in coverage.items()) for level in (1, 2, 3)}
-            if any(missing[level] > remaining[level] for level in missing):
-                continue
+        for name in candidates:
             score = 0.0
             for key, size in additions.items():
-                target = totals[key] * fraction
+                target = totals[key] * fractions[name]
                 previous = counts[name][key]
                 score += ((previous + size - target) ** 2 - (previous - target) ** 2) / max(1, target)
             scores[name] = score
-        if not scores:
-            raise ValueError('Connected prompt groups cannot fill every split with all three levels. '
-                             'Add independently annotated groups or choose another split seed.')
         name = min(scores, key=scores.get)
         splits[name].extend(group)
         counts[name].update(additions)
         coverage[name].update(levels)
+    absent = {name: sorted({1, 2, 3} - seen) for name, seen in coverage.items() if {1, 2, 3} - seen}
+    if absent:
+        notice(f'Too few independent prompts to put every level in every split. Missing levels: {absent}')
     for rows in splits.values():
         rng.shuffle(rows)
     return splits

@@ -19,7 +19,7 @@ One JSON object per line:
 
 ## Splits
 
-`prepare` removes near-duplicates (MinHash, Jaccard 0.85), keeps related prompts in one split and follows the paper's proportions: 40/60 SFT/DPO, with validation and test sized as in Table 1.
+`prepare` removes near-duplicates (MinHash, Jaccard 0.85), keeps related prompts in one split and follows the paper's proportions: 40/60 SFT/DPO, with validation and test sized as in Table 1. A level with fewer than four independent prompts cannot reach every split, which `prepare` reports.
 
 ## Getting the data
 

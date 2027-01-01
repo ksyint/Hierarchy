@@ -6,7 +6,7 @@ import pytest
 import torch
 from transformers import Qwen3Config, Qwen3ForCausalLM
 
-from safety.data.korean import LevelBenchmark, format_pair, load_records, split_fractions
+from safety.data.korean import LevelBenchmark, format_pair, load_records, split_fractions, split_groups
 from safety.data.sampling import LevelSampler, SampledExperience
 from safety.models.learner import (HARMLearner, HierarchicalCurriculum, SFTLearner, ccr_loss, decision_logits,
                                    fit_context, harm_dpo_loss)
@@ -187,6 +187,25 @@ def test_training_and_validation_stay_disjoint():
     benchmark = LevelBenchmark(rows, rows[:6])
     training = {row['prompt'] for level in benchmark.levels.values() for row in level}
     assert training.isdisjoint(row['prompt'] for row in benchmark.validation)
+
+
+@pytest.mark.parametrize('sizes', [(2, 3, 11), (4, 0, 0), (1, 1, 2), (40, 30, 30)])
+def test_every_split_is_filled_for_any_level_mix(sizes):
+    groups = [[{'prompt': f'{level}-{number}', 'level': level}]
+              for level, size in zip((1, 2, 3), sizes) for number in range(size)]
+    for seed in range(5):
+        splits = split_groups(groups, seed)
+        assert all(splits.values()) and sum(map(len, splits.values())) == sum(sizes)
+        for level, size in zip((1, 2, 3), sizes):
+            if size >= 4:
+                assert all(any(row['level'] == level for row in rows) for rows in splits.values())
+
+
+def test_connected_levels_still_split_and_too_few_groups_say_what_to_do():
+    groups = [[{'prompt': f'{n}-{level}', 'level': level} for level in (1, 2, 3)[:1 + n % 3]] for n in range(6)]
+    assert all(split_groups(groups).values())
+    with pytest.raises(ValueError, match='Skip prepare'):
+        split_groups(groups[:3])
 
 
 def test_default_split_follows_table_1():
