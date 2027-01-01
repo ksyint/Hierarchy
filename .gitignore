@@ -1,0 +1,13 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+outputs/
+/data/
+*.pt
+*.pth
+.venv/
+.venv-teachers/
+/.cache/
+/checkpoints/
+*.safetensors
+*.bin
