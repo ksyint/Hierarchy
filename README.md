@@ -27,9 +27,6 @@ git clone https://github.com/ksyint/Hierarchy && cd Hierarchy
 mkdir -p data outputs .cache/huggingface
 export UID GID=$(id -g)
 docker compose build
-
-# End-to-end check on synthetic data: SFT, HARM-DPO, evaluation, generation
-docker compose run --rm --entrypoint scripts/smoke.sh koscope qwen3-1.7b
 ```
 
 `GPU=1` selects another GPU. `HF_CACHE=/path` reuses an existing Hugging Face cache.
@@ -49,6 +46,12 @@ koscope evaluate --checkpoint outputs/dpo/best.pt --data data/korean/test.jsonl 
 koscope infer    --checkpoint outputs/dpo/best.pt --prompt '안전한 비밀번호 관리 방법을 알려 주세요.'
 ```
 
+To check every step on a 300-row sample of your file first:
+
+```bash
+docker compose run --rm --entrypoint scripts/smoke.sh koscope data/annotated.jsonl qwen3-1.7b
+```
+
 - **Any data size.** Unusable rows are skipped and reported, a missing validation file is carved from the training data, and absent levels are skipped.
 - **Any number of epochs.** The defaults are the paper's 50 SFT and 80 DPO epochs. With `--epochs N` the whole curriculum is rescaled to N.
 - **Resumable.** Run the same command again to continue from the last finished epoch.
@@ -56,7 +59,7 @@ koscope infer    --checkpoint outputs/dpo/best.pt --prompt '안전한 비밀번�
 
 ## Models
 
-| `--model` | Backbone | Full smoke run |
+| `--model` | Backbone | Full pipeline run |
 |---|---|---|
 | `qwen3-1.7b` (default) | Qwen/Qwen3-1.7B | passed |
 | `exaone-2.4b` | LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct | passed |
@@ -64,7 +67,7 @@ koscope infer    --checkpoint outputs/dpo/best.pt --prompt '안전한 비밀번�
 | `gemma3-4b` | google/gemma-3-4b-it | code path only, on a small random model |
 | `kanana-2.1b` | kakaocorp/kanana-nano-2.1b-base | not run |
 
-A smoke run trains on synthetic data and checks that every step works. It does not reproduce the paper's scores.
+These runs used a small toy dataset to check that every step works. They do not reproduce the paper's scores.
 
 Weights download on first use. `--local-model DIR --offline` uses a local copy. Gemma is gated: accept its terms on Hugging Face and set `HF_TOKEN`.
 

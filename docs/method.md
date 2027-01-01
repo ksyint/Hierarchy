@@ -26,7 +26,7 @@
 | Runs other than 80 epochs | epoch-based settings are rescaled by `epochs / 80` |
 | Meaning of the without-think cue | `sft_implicit: 0.2` of SFT samples are answer-only |
 
-`sft_implicit` is an addition to the paper. DPO compares two answer-only responses under the cue, so it never shows the model what the cue means. In short synthetic runs with `sft_implicit: 0`, the model kept printing `[THINKING]` after fading. Use `--set sft_implicit=0` for the literal recipe.
+`sft_implicit` is an addition to the paper. DPO compares two answer-only responses under the cue, so it never shows the model what the cue means. In short test runs with `sft_implicit: 0`, the model kept printing `[THINKING]` after fading. Use `--set sft_implicit=0` for the literal recipe.
 
 Judge training by generated answers as well as by the probe. On small datasets a high DPO learning rate drives the probe to perfect scores while the generated text degrades. Keep the paper's `5e-6` unless you check the outputs.
 

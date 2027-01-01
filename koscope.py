@@ -318,7 +318,6 @@ def command_candidates(argv=None):
 
 COMMANDS = {
     'download': 'safety.models.backbones:command_download',
-    'smoke-data': 'safety.data.smoke',
     'prepare': 'safety.data.korean:command_prepare',
     'candidates': command_candidates,
     'train': command_train,

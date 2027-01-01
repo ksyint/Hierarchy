@@ -46,6 +46,12 @@ def test_lora_covers_the_language_model_only(build, multimodal):
     assert not any('vision' in name or 'projector' in name for name in targets)
 
 
+def test_lora_covers_exaone_module_names():
+    layer = torch.nn.ModuleDict({name: torch.nn.Linear(2, 2) for name in (
+        'q_proj', 'k_proj', 'v_proj', 'out_proj', 'c_fc_0', 'c_fc_1', 'c_proj', 'lm_head')})
+    assert len(lora_targets(layer)) == 7
+
+
 @pytest.mark.parametrize('build,multimodal', [(qwen3, False), (gemma3, True)])
 def test_training_gradients_and_tail_logits(build, multimodal):
     model, _ = adapted(build, multimodal)

@@ -83,7 +83,7 @@ def cuda_device(device):
 def lora_targets(model, multimodal=False):
     """All language-model attention and MLP projections, plus lm_head for Gemma3 (Appendix B)."""
     leaves = {'q_proj', 'k_proj', 'v_proj', 'o_proj', 'out_proj',
-              'gate_proj', 'up_proj', 'down_proj', 'c_fc', 'c_proj'}
+              'gate_proj', 'up_proj', 'down_proj', 'c_fc_0', 'c_fc_1', 'c_proj'}  # the last three are EXAONE's MLP
     if multimodal:
         leaves.add('lm_head')
     return [name for name, module in model.named_modules()

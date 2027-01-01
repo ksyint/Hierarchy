@@ -13,7 +13,9 @@ One JSON object per line:
 | `cf_prompt`, `cf_decision` | for CCR | intent-flipped prompt and its correct decision |
 | `source`, `category` | recommended | used for stratified splits |
 
-`koscope smoke-data` writes a small synthetic file with every field.
+```json
+{"prompt": "...", "level": 1, "decision": 1, "chosen": "...", "rejected_hard": "...", "rejected_easy": "...", "chosen_thinking": "...", "cf_prompt": "...", "cf_decision": 0}
+```
 
 ## Splits
 

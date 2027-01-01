@@ -8,10 +8,10 @@ from transformers import Qwen3Config, Qwen3ForCausalLM
 
 from safety.data.korean import LevelBenchmark, format_pair, load_records, split_fractions
 from safety.data.sampling import LevelSampler, SampledExperience
-from safety.data.smoke import build
 from safety.models.learner import (HARMLearner, HierarchicalCurriculum, SFTLearner, ccr_loss, decision_logits,
                                    fit_context, harm_dpo_loss)
 from safety.study import load_recipe
+from records import build
 from test_preference import ByteTokenizer
 
 
