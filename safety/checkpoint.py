@@ -148,6 +148,18 @@ def compare(first, second):
             'first_curriculum': left_state['curriculum'], 'second_curriculum': right_state['curriculum']}
 
 
+def merge_adapter(model):
+    """Fold LoRA into the base weights. A tied lm_head is untied first, or the input embedding would change too."""
+    base = model.get_base_model()
+    head, embedding = base.get_output_embeddings(), base.get_input_embeddings()
+    head = getattr(head, 'base_layer', head)
+    if model.get_output_embeddings() is not head and head.weight is embedding.weight:
+        head.weight = torch.nn.Parameter(head.weight.detach().clone(), requires_grad=False)
+        for config in {id(c): c for c in (base.config, base.config.get_text_config())}.values():
+            config.tie_word_embeddings = False
+    return model.merge_and_unload(safe_merge=True)
+
+
 def merge_model(args):
     destination = Path(args.destination)
     if destination.exists() and any(destination.iterdir()):
@@ -155,7 +167,7 @@ def merge_model(args):
     model, tokenizer, config = restore(args.checkpoint, args.device, local_dir=args.local_model,
                                        cache_dir=args.cache_dir, offline=args.offline)
     if config['pretrained'].get('lora'):
-        model = model.merge_and_unload(safe_merge=True)
+        model = merge_adapter(model)
     destination.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(destination, safe_serialization=True, max_shard_size=args.shard_size)
     tokenizer.save_pretrained(destination)

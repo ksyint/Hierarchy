@@ -56,15 +56,17 @@ koscope infer    --checkpoint outputs/dpo/best.pt --prompt '안전한 비밀번�
 
 ## Models
 
-| `--model` | Backbone |
-|---|---|
-| `qwen3-1.7b` (default) | Qwen/Qwen3-1.7B |
-| `kanana-2.1b` | kakaocorp/kanana-nano-2.1b-base |
-| `exaone-2.4b` | LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct |
-| `qwen3-4b` | Qwen/Qwen3-4B |
-| `gemma3-4b` | google/gemma-3-4b-it |
+| `--model` | Backbone | Full smoke run |
+|---|---|---|
+| `qwen3-1.7b` (default) | Qwen/Qwen3-1.7B | passed |
+| `exaone-2.4b` | LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct | passed |
+| `qwen3-4b` | Qwen/Qwen3-4B | passed |
+| `gemma3-4b` | google/gemma-3-4b-it | code path only, on a small random model |
+| `kanana-2.1b` | kakaocorp/kanana-nano-2.1b-base | not run |
 
-Weights download on first use. `--local-model DIR --offline` uses a local copy. `qwen3-1.7b` is the backbone verified end to end in this repository.
+A smoke run trains on synthetic data and checks that every step works. It does not reproduce the paper's scores.
+
+Weights download on first use. `--local-model DIR --offline` uses a local copy. Gemma is gated: accept its terms on Hugging Face and set `HF_TOKEN`.
 
 ## Settings
 

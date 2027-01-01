@@ -18,7 +18,8 @@ BACKBONES = {
     'qwen3-1.7b': Backbone('Qwen/Qwen3-1.7B', '70d244cc86ccca08cf5af4e1e306ecf908b1ad5e'),
     'qwen3-4b': Backbone('Qwen/Qwen3-4B', '1cfa9a7208912126459214e8b04321603b3df60c'),
     'kanana-2.1b': Backbone('kakaocorp/kanana-nano-2.1b-base', '3d1ace1214dbebf52b9d2cd6f18b78857194d72b'),
-    'exaone-2.4b': Backbone('LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct', 'ccce25bd39c141fe053e0bc75818a8f5fe962802', 'eager', True),
+    # Later revisions have the same weights, but their model code needs transformers 5.
+    'exaone-2.4b': Backbone('LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct', 'e949c91dec92095908d34e6b560af77dd0c993f8', 'eager', True),
     'gemma3-4b': Backbone('google/gemma-3-4b-it', '093f9f388b31de276ce2de164bdc2081324b9767', multimodal=True),
     'teacher-strong': Backbone('Qwen/Qwen3-32B', '9216db5781bf21249d130ec9da846c4624c16137'),
     'teacher-medium': Backbone('Qwen/Qwen3-14B', '40c069824f4251a91eefaf281ebe4c544efd3e18'),
@@ -79,6 +80,17 @@ def cuda_device(device):
     return result
 
 
+def lora_targets(model, multimodal=False):
+    """All language-model attention and MLP projections, plus lm_head for Gemma3 (Appendix B)."""
+    leaves = {'q_proj', 'k_proj', 'v_proj', 'o_proj', 'out_proj',
+              'gate_proj', 'up_proj', 'down_proj', 'c_fc', 'c_proj'}
+    if multimodal:
+        leaves.add('lm_head')
+    return [name for name, module in model.named_modules()
+            if isinstance(module, torch.nn.Linear) and name.rsplit('.', 1)[-1] in leaves
+            and 'vision_tower' not in name and 'multi_modal_projector' not in name]
+
+
 def load_model(model_name=DEFAULT_MODEL, device='cuda:0', lora=True, *,
                local_dir=None, cache_dir=None, offline=False,
                attention=None, gradient_checkpointing=False, dtype='bfloat16'):
@@ -110,14 +122,7 @@ def load_model(model_name=DEFAULT_MODEL, device='cuda:0', lora=True, *,
     model.config.use_cache = False
     if lora:
         from peft import LoraConfig, get_peft_model
-        leaves = {'q_proj', 'k_proj', 'v_proj', 'o_proj', 'out_proj',
-                  'gate_proj', 'up_proj', 'down_proj', 'c_fc', 'c_proj'}
-        targets = [name for name, module in model.named_modules()
-                   if isinstance(module, torch.nn.Linear) and name.rsplit('.', 1)[-1] in leaves
-                   and 'vision_tower' not in name and 'multi_modal_projector' not in name]
-        if spec.multimodal:
-            targets.extend(name for name, module in model.named_modules()
-                           if isinstance(module, torch.nn.Linear) and name.endswith('lm_head'))
+        targets = lora_targets(model, spec.multimodal)
         if not targets:
             raise ValueError('No attention/MLP projection was found for LoRA.')
         pattern = '(?:' + '|'.join(re.escape(name) for name in targets) + ')'
