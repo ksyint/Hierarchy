@@ -54,4 +54,4 @@ koscope review apply  --candidates data/review/candidates.jsonl --review data/re
 
 ## Hardware
 
-The three teachers are loaded one after another. Qwen3-32B needs about 65 GB of GPU memory. `--teacher-root DIR` reads local copies from `DIR/teacher-strong`, `DIR/teacher-medium` and `DIR/teacher-weak`.
+The three teachers are loaded one after another. Qwen3-32B needs about 65 GB of GPU memory. The AWQ teacher needs a C compiler, which the Docker image includes. `--teacher-root DIR` reads local copies from `DIR/teacher-strong`, `DIR/teacher-medium` and `DIR/teacher-weak`.
