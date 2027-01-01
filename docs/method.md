@@ -32,7 +32,6 @@ Judge training by generated answers as well as by the probe. On small datasets a
 
 ## Not included
 
-- Automatic counterfactual generation (dependency parser, Qwen3-32B label filter, mE5-large similarity filter). Supply `cf_prompt` and `cf_decision` in the data.
-- The level classifier and the annotated corpora.
+- Data creation. Teacher responses, counterfactuals and level labels are made on the [`data-generation`](https://github.com/ksyint/Hierarchy/tree/data-generation) branch. The corpora come from their publishers.
 - Appendix E's "unlocking noise", which the paper does not define.
 - Baselines other than standard DPO and the KoSCoPe ablations.

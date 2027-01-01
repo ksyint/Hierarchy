@@ -11,7 +11,6 @@ class Backbone:
     revision: str
     attention: str = 'sdpa'
     remote_code: bool = False
-    multimodal: bool = False
 
 
 BACKBONES = {
@@ -20,7 +19,6 @@ BACKBONES = {
     'kanana-2.1b': Backbone('kakaocorp/kanana-nano-2.1b-base', '3d1ace1214dbebf52b9d2cd6f18b78857194d72b'),
     # Later revisions have the same weights, but their model code needs transformers 5.
     'exaone-2.4b': Backbone('LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct', 'e949c91dec92095908d34e6b560af77dd0c993f8', 'eager', True),
-    'gemma3-4b': Backbone('google/gemma-3-4b-it', '093f9f388b31de276ce2de164bdc2081324b9767', multimodal=True),
 }
 
 
@@ -77,15 +75,12 @@ def cuda_device(device):
     return result
 
 
-def lora_targets(model, multimodal=False):
-    """All language-model attention and MLP projections, plus lm_head for Gemma3 (Appendix B)."""
+def lora_targets(model):
+    """All attention and MLP projections (Appendix B)."""
     leaves = {'q_proj', 'k_proj', 'v_proj', 'o_proj', 'out_proj',
               'gate_proj', 'up_proj', 'down_proj', 'c_fc_0', 'c_fc_1', 'c_proj'}  # the last three are EXAONE's MLP
-    if multimodal:
-        leaves.add('lm_head')
     return [name for name, module in model.named_modules()
-            if isinstance(module, torch.nn.Linear) and name.rsplit('.', 1)[-1] in leaves
-            and 'vision_tower' not in name and 'multi_modal_projector' not in name]
+            if isinstance(module, torch.nn.Linear) and name.rsplit('.', 1)[-1] in leaves]
 
 
 def load_model(model_name=DEFAULT_MODEL, device='cuda:0', lora=True, *,
@@ -105,13 +100,9 @@ def load_model(model_name=DEFAULT_MODEL, device='cuda:0', lora=True, *,
         tokenizer = AutoTokenizer.from_pretrained(source, **common)
         if tokenizer.pad_token_id is None:
             tokenizer.pad_token = tokenizer.eos_token
-        if spec.multimodal:
-            from transformers import Gemma3ForConditionalGeneration as model_class
-        else:
-            model_class = AutoModelForCausalLM
-        model = model_class.from_pretrained(source, torch_dtype=precision, low_cpu_mem_usage=True,
-                                             device_map={'': str(device)},
-                                             attn_implementation=attention or spec.attention, **common)
+        model = AutoModelForCausalLM.from_pretrained(source, torch_dtype=precision, low_cpu_mem_usage=True,
+                                                     device_map={'': str(device)},
+                                                     attn_implementation=attention or spec.attention, **common)
     except OSError as error:
         raise RuntimeError(f'Cannot load {source}. Download https://huggingface.co/{spec.repo}/tree/{spec.revision} '
                            f'to checkpoints/{model_name} and use --local-model checkpoints/{model_name}; '
@@ -119,7 +110,7 @@ def load_model(model_name=DEFAULT_MODEL, device='cuda:0', lora=True, *,
     model.config.use_cache = False
     if lora:
         from peft import LoraConfig, get_peft_model
-        targets = lora_targets(model, spec.multimodal)
+        targets = lora_targets(model)
         if not targets:
             raise ValueError('No attention/MLP projection was found for LoRA.')
         pattern = '(?:' + '|'.join(re.escape(name) for name in targets) + ')'

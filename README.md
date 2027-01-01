@@ -64,12 +64,11 @@ docker compose run --rm --entrypoint scripts/smoke.sh koscope data/annotated.jso
 | `qwen3-1.7b` (default) | Qwen/Qwen3-1.7B | passed |
 | `exaone-2.4b` | LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct | passed |
 | `qwen3-4b` | Qwen/Qwen3-4B | passed |
-| `gemma3-4b` | google/gemma-3-4b-it | code path only, on a small random model |
 | `kanana-2.1b` | kakaocorp/kanana-nano-2.1b-base | not run |
 
 These runs used a small toy dataset to check that every step works. They do not reproduce the paper's scores.
 
-Weights download on first use. `--local-model DIR --offline` uses a local copy. Gemma is gated: accept its terms on Hugging Face and set `HF_TOKEN`.
+Weights download on first use. `--local-model DIR --offline` uses a local copy.
 
 ## Settings
 
