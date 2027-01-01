@@ -1,6 +1,6 @@
 # KoSCoPe
 
-Implementation of **Hierarchy Aware Preference Optimization for the Safety of Korean Small Language Models** (AACL-IJCNLP 2026).
+Implementation of [**Hierarchy Aware Preference Optimization for the Safety of Korean Small Language Models**](https://aclanthology.org/2026.aacl-long.78) (AACL-IJCNLP 2026).
 
 KoSCoPe aligns a small Korean LLM in two LoRA stages: SFT, then HARM-DPO driven by a three-level safety curriculum.
 
