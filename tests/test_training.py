@@ -136,6 +136,13 @@ def test_any_dataset_size_trains(count, stage):
         strategy.finish_experience(experience, strategy.eval(benchmark.validation))
 
 
+def test_sft_needs_only_the_accepted_response():
+    rows = [{key: value for key, value in row.items() if not key.startswith('rejected')} for row in build()[:8]]
+    strategy = learner(SFTLearner, config(sft_implicit=0))
+    assert all(item['chosen'].startswith('[THINKING]') for item in strategy.prepare(rows, 0, random.Random(0)))
+    assert strategy.train(SampledExperience(0, LevelSampler({1: rows}, 0))) is not None
+
+
 def test_sft_visits_every_example_once_per_pass():
     rows = build()[:10]
     sampler = LevelSampler({1: rows}, 0)

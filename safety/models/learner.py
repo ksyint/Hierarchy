@@ -300,13 +300,16 @@ class PreferenceLearner:
     def explicit_probability(self, epoch):
         return self.curriculum.explicit_probability(epoch)
 
+    def format(self, row, hard, explicit):
+        return format_pair(row, hard, explicit)
+
     def prepare(self, rows, epoch, rng):
         """Attach the sampled easy/hard negative and the explicit/implicit format to each row."""
         examples = []
         for row in rows:
             hard = rng.random() < self.curriculum.hard_probability(row['level'], epoch)
             explicit = rng.random() < self.explicit_probability(epoch)
-            prompt, chosen, rejected = format_pair(row, hard, explicit)
+            prompt, chosen, rejected = self.format(row, hard, explicit)
             examples.append({'row': row, 'prompt': prompt, 'chosen': chosen, 'rejected': rejected,
                              'hard': hard, 'explicit': explicit})
         return examples
@@ -402,6 +405,11 @@ class SFTLearner(PreferenceLearner):
         if self.curriculum.options.get('reasoning') == 'fade':
             return 1 - self.config.get('sft_implicit', 0.0)
         return self.curriculum.explicit_probability(epoch)
+
+    def format(self, row, hard, explicit):
+        """Only the accepted response matters here, so rows without a rejected one are fine."""
+        accepted = {'rejected_easy': row['chosen'], 'rejected_easy_thinking': row.get('chosen_thinking', '')}
+        return format_pair({**row, **accepted}, False, explicit)
 
     def counts(self, examples):
         return {'tokens': sum(len(self.tokenizer.encode(item['chosen'], add_special_tokens=False)) + 1
