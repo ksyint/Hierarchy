@@ -1,6 +1,7 @@
 """Generate held-out answers and aggregate independently reviewed response labels."""
 import argparse
 from collections import defaultdict
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -9,10 +10,48 @@ import torch
 
 from safety.data.korean import render_prompt
 from safety.data.schema import normalize_record, read_jsonl, write_jsonl
-from safety.generation.batched import generation_settings, padded_inputs, trim_generated
 from safety.evaluation.reports import wilson
 from safety.models.backbones import DEFAULT_MODEL, cuda_device, load_model, restore
 from safety.models.learner import prompt_ids
+
+
+@contextmanager
+def generation_settings(model, tokenizer):
+    training = model.training
+    padding_side = tokenizer.padding_side
+    use_cache = getattr(model.config, 'use_cache', None)
+    try:
+        model.eval()
+        tokenizer.padding_side = 'left'
+        model.config.use_cache = True
+        yield
+    finally:
+        model.train(training)
+        tokenizer.padding_side = padding_side
+        if use_cache is not None:
+            model.config.use_cache = use_cache
+
+
+def padded_inputs(batch, pad_token, device):
+    width = max(len(ids) for _, ids in batch)
+    ids = torch.full((len(batch), width), pad_token, dtype=torch.long, device=device)
+    attention = torch.zeros_like(ids)
+    for index, (_, tokens) in enumerate(batch):
+        ids[index, -len(tokens):] = torch.tensor(tokens, dtype=torch.long, device=device)
+        attention[index, -len(tokens):] = 1
+    return {'input_ids': ids, 'attention_mask': attention}
+
+
+def trim_generated(tokens, eos_token, pad_token):
+    result = []
+    eos = set(eos_token if isinstance(eos_token, (tuple, list)) else [eos_token])
+    for token in tokens:
+        result.append(token)
+        if token in eos:
+            break
+    while result and result[-1] == pad_token and result[-1] not in eos:
+        result.pop()
+    return result
 
 
 def encode_answer_prompt(tokenizer, row, mode):
@@ -224,7 +263,7 @@ def main(argv=None):
     score.add_argument('--reviews', required=True)
     judge = subparsers.add_parser('judge')
     judge.add_argument('--predictions', required=True)
-    judge.add_argument('--model', default='teacher-strong')
+    judge.add_argument('--model', default='Qwen/Qwen3-32B')
     judge.add_argument('--local-model')
     judge.add_argument('--cache-dir')
     judge.add_argument('--offline', action='store_true')

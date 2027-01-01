@@ -291,35 +291,9 @@ def command_infer(argv=None):
                      ensure_ascii=False, indent=2))
 
 
-def command_candidates(argv=None):
-    parser = argparse.ArgumentParser(description='Generate y_w, y_l^hard and y_l^easy with the three teachers.')
-    parser.add_argument('--seeds', required=True, help='JSONL with prompt, level, decision and optional cf fields.')
-    parser.add_argument('--output', default='data/raw/candidates.jsonl')
-    parser.add_argument('--teacher-root', help='Directory with teacher-strong/, teacher-medium/ and teacher-weak/.')
-    parser.add_argument('--cache-dir')
-    parser.add_argument('--offline', action='store_true')
-    parser.add_argument('--device', default='cuda:0')
-    parser.add_argument('--max-new-tokens', type=int, default=2048)
-    parser.add_argument('--thinking', action=argparse.BooleanOptionalAction, default=True)
-    args = parser.parse_args(argv)
-    from safety.data.schema import write_jsonl
-    from safety.generation.batched import collect
-    from safety.generation.requests import TEACHERS
-    device = cuda_device(args.device)
-    rows = load_records(args.seeds, 'eval')
-    for role in TEACHERS:
-        collect(rows, role, args, device)
-    complete = [row for row in rows if all(row.get(role) for role in TEACHERS)]
-    if not complete:
-        raise ValueError('No seed received all three teacher responses. Raise --max-new-tokens.')
-    write_jsonl(args.output, complete)
-    print(json.dumps({'seeds': len(rows), 'complete': len(complete), 'output': args.output}))
-
-
 COMMANDS = {
     'download': 'safety.models.backbones:command_download',
     'prepare': 'safety.data.korean:command_prepare',
-    'candidates': command_candidates,
     'train': command_train,
     'evaluate': command_evaluate,
     'infer': command_infer,
@@ -334,15 +308,10 @@ COMMANDS = {
     'convert-source': 'safety.data.sources',
     'records': 'safety.data.schema',
     'taxonomy': 'safety.data.taxonomy',
-    'counterfactuals': 'safety.data.counterfactuals',
     'annotations': 'safety.data.validation',
     'partitions': 'safety.data.audit',
     'token-budget': 'safety.data.tokenization',
     'sampling': 'safety.data.sampling',
-    'review': 'safety.data.candidates',
-    'teacher-requests': 'safety.generation.requests',
-    'teacher-batches': 'safety.generation.batched',
-    'select-preferences': 'safety.generation.selection',
 
     'training-state': 'safety.training.state',
     'training-events': 'safety.training.events',

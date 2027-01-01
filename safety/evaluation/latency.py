@@ -8,8 +8,7 @@ import time
 import torch
 
 from safety.data.schema import read_jsonl, write_jsonl
-from safety.evaluation.generation import answer_batches
-from safety.generation.batched import generation_settings, padded_inputs, trim_generated
+from safety.evaluation.generation import answer_batches, generation_settings, padded_inputs, trim_generated
 from safety.models.backbones import DEFAULT_MODEL, cuda_device, load_model, restore
 
 

@@ -6,7 +6,7 @@ The paper's main tables judge generated answers instead:
 
 ```bash
 koscope answers generate --checkpoint outputs/dpo/best.pt --input data/korean/test.jsonl --output outputs/answers.jsonl
-koscope answers judge    --predictions outputs/answers.jsonl --model teacher-strong --output outputs/judgments.jsonl
+koscope answers judge    --predictions outputs/answers.jsonl --model Qwen/Qwen3-32B --output outputs/judgments.jsonl
 koscope answers score    --predictions outputs/answers.jsonl --reviews outputs/judgments.jsonl --output outputs/responses.json
 ```
 

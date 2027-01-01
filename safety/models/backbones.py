@@ -21,9 +21,6 @@ BACKBONES = {
     # Later revisions have the same weights, but their model code needs transformers 5.
     'exaone-2.4b': Backbone('LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct', 'e949c91dec92095908d34e6b560af77dd0c993f8', 'eager', True),
     'gemma3-4b': Backbone('google/gemma-3-4b-it', '093f9f388b31de276ce2de164bdc2081324b9767', multimodal=True),
-    'teacher-strong': Backbone('Qwen/Qwen3-32B', '9216db5781bf21249d130ec9da846c4624c16137'),
-    'teacher-medium': Backbone('Qwen/Qwen3-14B', '40c069824f4251a91eefaf281ebe4c544efd3e18'),
-    'teacher-weak': Backbone('Qwen/Qwen3-8B-AWQ', '4da05a8edb55c6046cce958586c33b61da07bb79'),
 }
 
 

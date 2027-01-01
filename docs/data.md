@@ -21,18 +21,8 @@ One JSON object per line:
 
 `prepare` removes near-duplicates (MinHash, Jaccard 0.85), keeps related prompts in one split and follows the paper's proportions: 40/60 SFT/DPO, with validation and test sized as in Table 1.
 
-## Teacher responses
+## Getting the data
 
-`candidates` fills the response and reasoning fields from seeds that have `prompt`, `level` and `decision`:
+The paper's corpora (WildGuardMix, SQuARe, KorNAT, KOLD, KoSBi, BeaverTails-ko) must be obtained from their publishers. `convert-source` maps their columns to these fields.
 
-```bash
-koscope candidates --seeds data/seeds.jsonl --output data/annotated.jsonl
-```
-
-| Field | Teacher |
-|---|---|
-| `chosen` | Qwen3-32B |
-| `rejected_hard` | Qwen3-14B |
-| `rejected_easy` | Qwen3-8B-AWQ (needs `requirements-teachers.txt`) |
-
-Review the output before training. The paper's corpora (WildGuardMix, SQuARe, KorNAT, KOLD, KoSBi, BeaverTails-ko) must be obtained from their publishers; `convert-source` maps their columns to these fields.
+The [`data-generation`](https://github.com/ksyint/Hierarchy/tree/data-generation) branch fills the response, reasoning and counterfactual fields with the paper's teacher models.
