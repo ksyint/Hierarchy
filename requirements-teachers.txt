@@ -1,0 +1,3 @@
+# Needed for the AWQ teacher, on top of requirements.txt.
+autoawq==0.2.9
+datasets>=2.20,<4

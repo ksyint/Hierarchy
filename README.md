@@ -31,6 +31,10 @@ docker compose build
 
 `GPU=1` selects another GPU. `HF_CACHE=/path` reuses an existing Hugging Face cache.
 
+## Generate data
+
+This branch adds the paper's teacher pipeline to `main`. It turns prompts with a `level` and a `decision` into training rows: [docs/generation.md](docs/generation.md).
+
 ## Train on your data
 
 Put one JSON object per line in `data/annotated.jsonl` ([fields](docs/data.md)), then:

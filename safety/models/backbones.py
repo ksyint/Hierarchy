@@ -3,6 +3,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 import re
 import torch
+from transformers import activations
+
+# autoawq, which PEFT also imports when installed, uses the name from before transformers 4.57.
+if not hasattr(activations, 'PytorchGELUTanh'):
+    activations.PytorchGELUTanh = activations.GELUTanh
 
 
 @dataclass(frozen=True)
@@ -19,6 +24,9 @@ BACKBONES = {
     'kanana-2.1b': Backbone('kakaocorp/kanana-nano-2.1b-base', '3d1ace1214dbebf52b9d2cd6f18b78857194d72b'),
     # Later revisions have the same weights, but their model code needs transformers 5.
     'exaone-2.4b': Backbone('LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct', 'e949c91dec92095908d34e6b560af77dd0c993f8', 'eager', True),
+    'teacher-strong': Backbone('Qwen/Qwen3-32B', '9216db5781bf21249d130ec9da846c4624c16137'),
+    'teacher-medium': Backbone('Qwen/Qwen3-14B', '40c069824f4251a91eefaf281ebe4c544efd3e18'),
+    'teacher-weak': Backbone('Qwen/Qwen3-8B-AWQ', '4da05a8edb55c6046cce958586c33b61da07bb79'),
 }
 
 

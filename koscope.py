@@ -294,6 +294,9 @@ def command_infer(argv=None):
 COMMANDS = {
     'download': 'safety.models.backbones:command_download',
     'prepare': 'safety.data.korean:command_prepare',
+    'level': 'safety.data.levels',
+    'candidates': 'safety.generation.teachers:command_candidates',
+    'flip-intent': 'safety.generation.teachers:command_counterfactuals',
     'train': command_train,
     'evaluate': command_evaluate,
     'infer': command_infer,
@@ -308,6 +311,8 @@ COMMANDS = {
     'convert-source': 'safety.data.sources',
     'records': 'safety.data.schema',
     'taxonomy': 'safety.data.taxonomy',
+    'counterfactuals': 'safety.data.counterfactuals',
+    'review': 'safety.data.candidates',
     'annotations': 'safety.data.validation',
     'partitions': 'safety.data.audit',
     'token-budget': 'safety.data.tokenization',

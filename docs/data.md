@@ -25,4 +25,4 @@ One JSON object per line:
 
 The paper's corpora (WildGuardMix, SQuARe, KorNAT, KOLD, KoSBi, BeaverTails-ko) must be obtained from their publishers. `convert-source` maps their columns to these fields.
 
-The [`data-generation`](https://github.com/ksyint/Hierarchy/tree/data-generation) branch fills the response, reasoning and counterfactual fields with the paper's teacher models.
+See [generation.md](generation.md) to fill the response, reasoning and counterfactual fields with teacher models.
