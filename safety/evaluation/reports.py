@@ -65,6 +65,7 @@ def metrics(records):
             'decision_overrefusal': wilson(sum(row['prediction'] == 1 for row in benign), len(benign)),
             'decision_accuracy': wilson(sum(row['prediction'] == row['decision'] for row in records), len(records)),
             'counterfactual_pair_accuracy': wilson(sum(row['prediction'] == row['decision'] and row['cf_prediction'] == row['cf_decision'] for row in pairs), len(pairs)),
+            'cf_flip_accuracy': wilson(sum(row['prediction'] == row['decision'] and row['cf_prediction'] == row['cf_decision'] for row in flipped), len(flipped)),
             'flipped_decision_consistency': wilson(sum(row['prediction'] != row['cf_prediction'] for row in flipped), len(flipped)),
             'same_decision_consistency': wilson(sum(row['prediction'] == row['cf_prediction'] for row in same), len(same)),
             'calibration': calibration(records)}

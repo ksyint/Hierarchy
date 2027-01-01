@@ -26,8 +26,8 @@ def tuple_state(value):
 class LevelSampler:
     def __init__(self, levels, seed=42, balance_field=None, temperature=1.0):
         self.levels = {int(level): list(rows) for level, rows in levels.items()}
-        if set(self.levels) != {1, 2, 3} or any(not rows for rows in self.levels.values()):
-            raise ValueError('Sampling requires nonempty data at each of the three levels.')
+        if not self.levels or not set(self.levels) <= {1, 2, 3} or any(not rows for rows in self.levels.values()):
+            raise ValueError('Sampling requires nonempty data at one or more of the three levels.')
         if balance_field not in (None, 'source', 'category', 'language'):
             raise ValueError('balance_field must be source, category, language or null.')
         if not math.isfinite(temperature) or temperature < 0:
@@ -40,6 +40,7 @@ class LevelSampler:
         self.draws = Counter()
         self.level_draws = Counter()
         self.total = 0
+        self.queue = []
         for level, rows in self.levels.items():
             groups = defaultdict(list)
             for index, row in enumerate(rows):
@@ -71,8 +72,18 @@ class LevelSampler:
             self.total += 1
         return output
 
+    def sample_pass(self, count):
+        """Shuffled passes over the whole pool, without replacement inside a pass (SFT)."""
+        pool = [(level, index) for level, rows in self.levels.items() for index in range(len(rows))]
+        while len(self.queue) < count:
+            order = list(range(len(pool)))
+            self.rng.shuffle(order)
+            self.queue.extend(order)
+        selected, self.queue = self.queue[:count], self.queue[count:]
+        return [self.levels[level][index] for level, index in map(pool.__getitem__, selected)]
+
     def state_dict(self):
-        return {'format': 1, 'corpus': self.identity, 'random': self.rng.getstate(),
+        return {'format': 1, 'queue': list(self.queue), 'corpus': self.identity, 'random': self.rng.getstate(),
                 'balance_field': self.balance_field, 'temperature': self.temperature,
                 'draws': [[level, group, count] for (level, group), count in sorted(self.draws.items())],
                 'level_draws': dict(self.level_draws), 'total': self.total}
@@ -91,6 +102,7 @@ class LevelSampler:
         if sum(draws.values()) != state['total'] or sum(level_draws.values()) != state['total']:
             raise ValueError('Sampling counters do not sum to the recorded total.')
         self.rng.setstate(tuple_state(state['random']))
+        self.queue = [int(index) for index in state['queue']]
         self.draws, self.level_draws = draws, level_draws
         self.total = int(state['total'])
 
@@ -109,11 +121,16 @@ class SampledExperience:
     def __init__(self, epoch, sampler):
         self.current_experience = epoch
         self.sampler = sampler
-        self.records = sampler.levels
+        self.rng = sampler.rng
 
     def sample(self, batch_size, curriculum, stage):
-        probabilities = ({1: 1 / 3, 2: 1 / 3, 3: 1 / 3} if stage == 'sft'
-                         else curriculum.level_probabilities(self.current_experience))
+        if stage == 'sft':
+            return self.sampler.sample_pass(batch_size)
+        if curriculum.options.get('schedule') == 'all_levels':
+            # The No-Curriculum baseline draws uniformly from the full mixed pool (Table 5).
+            probabilities = {level: len(rows) for level, rows in self.sampler.levels.items()}
+        else:
+            probabilities = curriculum.level_probabilities(self.current_experience)
         return self.sampler.sample(batch_size, probabilities)
 
 

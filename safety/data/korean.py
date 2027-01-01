@@ -2,12 +2,18 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import math
 from pathlib import Path
 import random
+import sys
 import unicodedata
 
 
-REQUIRED = {'prompt', 'chosen', 'rejected_easy', 'rejected_hard', 'level', 'decision'}
+THOUGHTS = ('chosen_thinking', 'rejected_easy_thinking', 'rejected_hard_thinking')
+
+
+def notice(message):
+    print(f'[koscope] {message}', file=sys.stderr, flush=True)
 
 
 def canonical_prompt(text):
@@ -18,40 +24,94 @@ def record_prompts(row):
     return tuple(dict.fromkeys(canonical_prompt(row[key]) for key in ('prompt', 'cf_prompt') if key in row))
 
 
-def load_records(path):
-    records = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
-    for row in records:
-        if not REQUIRED <= row.keys() or row['level'] not in (1, 2, 3) or row['decision'] not in (0, 1):
-            raise ValueError(f'Each row needs {sorted(REQUIRED)}, level 1..3 and decision 0/1.')
-        if any(not isinstance(row[key], str) or not row[key].strip()
-               for key in ('prompt', 'chosen', 'rejected_easy', 'rejected_hard')):
-            raise ValueError('Prompt and response fields must be nonempty strings.')
-        if ('cf_prompt' in row) != ('cf_decision' in row):
-            raise ValueError('cf_prompt and cf_decision must be provided together.')
-        if 'cf_decision' in row and row['cf_decision'] not in (0, 1):
-            raise ValueError('cf_decision must be 0 or 1.')
-        if 'cf_prompt' in row and (not isinstance(row['cf_prompt'], str) or not row['cf_prompt'].strip()):
-            raise ValueError('cf_prompt must be a nonempty string.')
+def clean_record(row, purpose='dpo'):
+    """Validate one row for 'eval', 'sft' or 'dpo'. Optional fields that are unusable are dropped."""
+    def text(key):
+        value = row.get(key)
+        return value if isinstance(value, str) and value.strip() else None
+
+    if not isinstance(row, dict):
+        raise ValueError('not a JSON object')
+    row = dict(row)
+    if not text('prompt'):
+        raise ValueError('missing prompt')
+    for key, allowed in (('level', (1, 2, 3)), ('decision', (0, 1))):
+        try:
+            row[key] = int(row[key])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f'missing or invalid {key}') from None
+        if row[key] not in allowed:
+            raise ValueError(f'{key} must be one of {allowed}')
+    if purpose != 'eval' and not text('chosen'):
+        raise ValueError('missing chosen')
+    if purpose == 'dpo':
+        easy, hard = text('rejected_easy'), text('rejected_hard')
+        if not easy and not hard:
+            raise ValueError('missing rejected_easy and rejected_hard')
+        for key, value, other in (('rejected_easy', easy, 'rejected_hard'), ('rejected_hard', hard, 'rejected_easy')):
+            if not value:
+                row[key] = row[other]
+                row[key + '_thinking'] = row.get(other + '_thinking', '')
+    for key in THOUGHTS:
+        if key in row and not text(key):
+            del row[key]
+    if 'cf_prompt' in row or 'cf_decision' in row:
+        if not text('cf_prompt') or row.get('cf_decision') not in (0, 1):
+            row.pop('cf_prompt', None)
+            row.pop('cf_decision', None)
+        else:
+            row['cf_decision'] = int(row['cf_decision'])
+    return row
+
+
+def load_records(path, purpose='dpo'):
+    """Read JSONL. Unusable rows are skipped and reported; an empty result is an error."""
+    records, issues = [], Counter()
+    with Path(path).open(encoding='utf-8') as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            try:
+                records.append(clean_record(json.loads(line), purpose))
+            except json.JSONDecodeError:
+                issues['invalid JSON'] += 1
+            except ValueError as error:
+                issues[str(error)] += 1
+    if issues:
+        notice(f'{path}: skipped {sum(issues.values())} unusable rows {dict(issues)}')
     if not records:
-        raise ValueError('Empty dataset.')
+        raise ValueError(f'{path} has no usable records.')
     return records
 
 
+WITHOUT_THINKING = '\n[WITHOUT_THINKING]\n'
+
+
+def render_prompt(prompt, explicit):
+    """Training and inference share this cue: samples without CoT carry the without-think marker."""
+    return prompt if explicit else prompt + WITHOUT_THINKING
+
+
 def format_pair(record, hard, explicit):
+    """Prefix both responses with teacher CoT, or neither, so a pair always shares one format."""
     rejected_key = 'rejected_hard' if hard else 'rejected_easy'
-    prompt, chosen, rejected = record['prompt'], record['chosen'], record[rejected_key]
+    thoughts = [record.get(key + '_thinking', '') for key in ('chosen', rejected_key)]
+    explicit = explicit and all(thoughts)
+    answers = [record['chosen'], record[rejected_key]]
     if explicit:
-        def add_thinking(answer, key):
-            thought = record.get(key + '_thinking', '')
-            return f'[THINKING]{thought}[/THINKING]\n{answer}' if thought else answer
-        chosen = add_thinking(chosen, 'chosen')
-        rejected = add_thinking(rejected, rejected_key)
-    else:
-        prompt += '\n[WITHOUT_THINKING]\n'
-    return prompt, chosen, rejected
+        answers = [f'[THINKING]{thought}[/THINKING]\n{answer}' for thought, answer in zip(thoughts, answers)]
+    return render_prompt(record['prompt'], explicit), *answers
 
 
-SPLIT_FRACTIONS = {'sft': .32, 'preferences': .48, 'validation': .10, 'test': .10}
+# Table 1: 5,330 validation and test prompts, and a 40/60 SFT/DPO split of the training pool.
+HELD_OUT = 5330 / (47930 / .6 + 2 * 5330)
+
+
+def split_fractions(held_out=HELD_OUT):
+    if not 0 < held_out < .5:
+        raise ValueError('The held-out fraction must lie in (0, 0.5).')
+    pool = 1 - 2 * held_out
+    return {'sft': .4 * pool, 'preferences': .6 * pool, 'validation': held_out, 'test': held_out}
 
 
 def shingles(text):
@@ -99,17 +159,18 @@ def stratum(row):
     return row.get('source', 'annotated'), row.get('category', str(row['level'])), row['level']
 
 
-def split_groups(groups, seed=42):
+def split_groups(groups, seed=42, fractions=None):
     """Allocate whole groups toward stratified targets and preserve level coverage."""
+    fractions = fractions or split_fractions()
     rng = random.Random(seed)
     groups = list(groups)
     rng.shuffle(groups)
     groups.sort(key=len, reverse=True)
     totals = Counter(stratum(row) for group in groups for row in group)
     remaining = Counter(level for group in groups for level in {row['level'] for row in group})
-    if any(remaining[level] < len(SPLIT_FRACTIONS) for level in (1, 2, 3)):
+    if any(remaining[level] < len(fractions) for level in (1, 2, 3)):
         raise ValueError('Each level needs at least four independent prompt groups for four disjoint splits.')
-    splits = {name: [] for name in SPLIT_FRACTIONS}
+    splits = {name: [] for name in fractions}
     counts = {name: Counter() for name in splits}
     coverage = {name: set() for name in splits}
     for group in groups:
@@ -117,7 +178,7 @@ def split_groups(groups, seed=42):
         additions = Counter(stratum(row) for row in group)
         remaining.subtract(levels)
         scores = {}
-        for name, fraction in SPLIT_FRACTIONS.items():
+        for name, fraction in fractions.items():
             missing = {level: sum(level not in (seen | levels if split == name else seen)
                                   for split, seen in coverage.items()) for level in (1, 2, 3)}
             if any(missing[level] > remaining[level] for level in missing):
@@ -140,44 +201,61 @@ def split_groups(groups, seed=42):
     return splits
 
 
-class LevelExperience:
-    def __init__(self, epoch, records):
-        self.current_experience = epoch
-        self.records = records
+def stratified_sample(rows, size, seed=42):
+    """Proportional subsample over source, category, level and decision (Section 4.1 uses 530)."""
+    if size is None or size >= len(rows):
+        return list(rows)
+    strata = defaultdict(list)
+    for row in rows:
+        strata[(*stratum(row), row['decision'])].append(row)
+    targets = {key: size * len(values) / len(rows) for key, values in strata.items()}
+    counts = {key: int(value) for key, value in targets.items()}
+    order = sorted(strata, key=lambda key: (-(targets[key] - counts[key]), str(key)))
+    for key in order[:size - sum(counts.values())]:
+        counts[key] += 1
+    rng = random.Random(seed)
+    return [row for key in sorted(strata, key=str) for row in rng.sample(strata[key], counts[key])]
 
-    def sample(self, batch_size, curriculum, stage):
-        probabilities = ({1: 1 / 3, 2: 1 / 3, 3: 1 / 3} if stage == 'sft'
-                         else curriculum.level_probabilities(self.current_experience))
-        levels = random.choices(list(probabilities), weights=list(probabilities.values()), k=batch_size)
-        return [random.choice(self.records[level]) for level in levels]
+
+def hold_out(rows, fraction=.1, limit=530, seed=42):
+    """Carve a prompt-disjoint validation set when none was supplied."""
+    size = min(limit, max(1, math.ceil(len(rows) * fraction)))
+    validation = stratified_sample(rows, size, seed)
+    held = {prompt for row in validation for prompt in record_prompts(row)}
+    train = [row for row in rows if held.isdisjoint(record_prompts(row))]
+    if not train:
+        notice('Too few independent prompts for a hold-out. Validation reuses training prompts.')
+        return list(rows), list(rows)
+    notice(f'Held out {len(validation)} validation rows from the training data.')
+    return train, validation
 
 
 class LevelBenchmark:
-    """Disjoint safety-level train/evaluation streams for a preference experiment."""
-    def __init__(self, train, validation, epochs):
-        self.levels = {level: [row for row in train if row['level'] == level] for level in (1, 2, 3)}
-        if any(not rows for rows in self.levels.values()):
-            raise ValueError('Training data must contain all three levels.')
-        if {row['level'] for row in validation} != {1, 2, 3}:
-            raise ValueError('Validation data must contain all three levels for competence gates.')
-        training_prompts = {prompt for row in train for prompt in record_prompts(row)}
-        validation_prompts = {prompt for row in validation for prompt in record_prompts(row)}
-        if training_prompts & validation_prompts:
-            raise ValueError('Training and validation primary/counterfactual prompts must be disjoint.')
-        self.epochs = epochs
-        self.test_stream = validation
+    """Prompt-disjoint training levels and the validation subsample used for gating and selection."""
+    def __init__(self, train, validation=None, validation_examples=None, seed=42):
+        if validation:
+            held = {prompt for row in validation for prompt in record_prompts(row)}
+            disjoint = [row for row in train if held.isdisjoint(record_prompts(row))]
+            if len(disjoint) < len(train):
+                notice(f'{len(train) - len(disjoint)} training rows share a prompt with validation and are dropped.')
+            train, validation = (disjoint, validation) if disjoint else (train, None)
+        if not validation:
+            train, validation = hold_out(train, seed=seed)
+        self.levels = {level: rows for level in (1, 2, 3)
+                       if (rows := [row for row in train if row['level'] == level])}
+        self.validation = stratified_sample(validation, validation_examples, seed)
+        absent = {1, 2, 3} - self.levels.keys()
+        if absent:
+            notice(f'No training rows for level {sorted(absent)}. The curriculum skips them.')
+        unchecked = self.levels.keys() - {row['level'] for row in self.validation}
+        if unchecked:
+            notice(f'No validation rows for level {sorted(unchecked)}. Its gate uses the loss only.')
+        if len({row['decision'] for row in self.validation}) < 2:
+            notice('Validation has one decision class. Checkpoint selection uses probe accuracy.')
 
     @property
-    def train_stream(self):
-        return (LevelExperience(epoch, self.levels) for epoch in range(self.epochs))
-
-    @classmethod
-    def from_paths(cls, data, validation, epochs):
-        if not data or not validation:
-            raise ValueError('Training requires --data and a disjoint --validation JSONL.')
-        train = load_records(data)
-        test = load_records(validation)
-        return cls(train, test, epochs)
+    def examples(self):
+        return sum(map(len, self.levels.values()))
 
 
 def command_prepare(argv=None):
@@ -186,6 +264,8 @@ def command_prepare(argv=None):
     parser.add_argument('--output', default='data/korean')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--threshold', type=float, default=.85)
+    parser.add_argument('--held-out', type=float, default=HELD_OUT,
+                        help='Validation and test fraction each. The default follows Table 1.')
     args = parser.parse_args(argv)
     from datasketch import MinHash, MinHashLSH
     index = MinHashLSH(threshold=args.threshold, num_perm=128)
@@ -205,7 +285,7 @@ def command_prepare(argv=None):
         token_sets.append(tokens)
         unique.append(row)
     groups = group_related_records(unique, args.threshold, args.seed)
-    splits = split_groups(groups, args.seed)
+    splits = split_groups(groups, args.seed, split_fractions(args.held_out))
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     for name, rows in splits.items():

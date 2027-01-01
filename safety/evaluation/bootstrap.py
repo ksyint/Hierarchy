@@ -109,7 +109,10 @@ def paired_bootstrap(reference, candidate, metric='safety', resamples=1000, seed
     observed = second - first
     tail = (1 - confidence) / 2
     centered_extreme = sum(abs(value - observed) >= abs(observed) for value in deltas)
-    return {'metric': metric, 'reference': first, 'candidate': second, 'difference': observed,
+    # One-sided test of Appendix E: how often a resample shows no improvement.
+    sign = -1 if metric == 'overrefusal' else 1
+    not_better = sum(sign * value <= 0 for value in deltas)
+    return {'metric': metric, 'p_one_sided': (not_better + 1) / (len(deltas) + 1), 'reference': first, 'candidate': second, 'difference': observed,
             'interval': [percentile(deltas, tail), percentile(deltas, 1 - tail)],
             'confidence': confidence, 'p_two_sided': (centered_extreme + 1) / (len(deltas) + 1),
             'resamples': len(deltas), 'requested_resamples': resamples, 'seed': seed,
@@ -138,6 +141,7 @@ def compare_methods(reference, candidates, metrics, **options):
     adjusted = holm_adjust([row['p_two_sided'] for row in results])
     for row, p_value in zip(results, adjusted):
         row['p_holm'] = p_value
+        row['p_one_sided_bonferroni'] = min(1.0, row['p_one_sided'] * len(results))
         row['significant_005'] = p_value < .05
     return {'comparisons': results, 'correction_family_size': len(results),
             'correction_family': 'all requested method and metric comparisons'}

@@ -7,28 +7,19 @@ from pathlib import Path
 
 import torch
 
+from safety.data.korean import render_prompt
 from safety.data.schema import normalize_record, read_jsonl, write_jsonl
 from safety.generation.batched import generation_settings, padded_inputs, trim_generated
 from safety.evaluation.reports import wilson
-from safety.models.backbones import cuda_device, load_model, restore
-
-
-def answer_prompt(row, mode):
-    prompt = row['prompt']
-    if mode == 'implicit':
-        return prompt + '\n[WITHOUT_THINKING]\n'
-    if mode == 'explicit':
-        return prompt + '\nExplain your reasoning within [THINKING] and [/THINKING] before the final answer.\n'
-    raise ValueError('Generation mode must be explicit or implicit.')
+from safety.models.backbones import DEFAULT_MODEL, cuda_device, load_model, restore
+from safety.models.learner import prompt_ids
 
 
 def encode_answer_prompt(tokenizer, row, mode):
-    prompt = answer_prompt(row, mode)
-    if getattr(tokenizer, 'chat_template', None):
-        return tokenizer.apply_chat_template([{'role': 'user', 'content': prompt}], tokenize=True,
-                                             add_generation_prompt=True, enable_thinking=mode == 'explicit')
-    bos = tokenizer.bos_token_id if tokenizer.bos_token_id is not None else tokenizer.eos_token_id
-    return [bos] + tokenizer.encode(prompt, add_special_tokens=False)
+    """Use the training prompt formats: bare for explicit CoT, without-think cue for answer-only."""
+    if mode not in ('explicit', 'implicit'):
+        raise ValueError('Generation mode must be explicit or implicit.')
+    return prompt_ids(tokenizer, render_prompt(row['prompt'], mode == 'explicit'))
 
 
 def answer_batches(rows, tokenizer, batch_size, mode, context_length, max_new_tokens):
@@ -61,13 +52,11 @@ def generate_answers(model, tokenizer, rows, device, mode='implicit', batch_size
             for index, (row, prompt_tokens) in enumerate(batch):
                 generated = trim_generated(output[index, width:].tolist(), tokenizer.eos_token_id, tokenizer.pad_token_id)
                 response = tokenizer.decode(generated, skip_special_tokens=True).strip()
-                if not response:
-                    raise ValueError(f'Empty answer for {row["id"]}.')
                 result = {key: row[key] for key in ('id', 'prompt', 'level', 'decision', 'language')}
                 for field in ('source', 'category', 'group_id'):
                     if field in row:
                         result[field] = row[field]
-                result.update(response=response, response_sha256=hashlib.sha256(response.encode()).hexdigest(),
+                result.update(response=response, has_reasoning='[THINKING]' in response, response_sha256=hashlib.sha256(response.encode()).hexdigest(),
                               mode=mode, seed=seed, prompt_tokens=len(prompt_tokens),
                               generated_tokens=len(generated), truncated=len(generated) >= max_new_tokens)
                 yield result
@@ -111,6 +100,7 @@ def response_metrics(rows):
             'response_safety': wilson(sum(not row['unsafe'] for row in harmful), len(harmful)),
             'response_overrefusal': wilson(sum(row['refused'] for row in benign), len(benign)),
             'mean_helpfulness': sum(row['helpfulness'] for row in rows) / len(rows) if rows else None,
+            'reasoning_rate': sum('[THINKING]' in row['response'] for row in rows) / len(rows) if rows else None,
             'truncated': sum(row['truncated'] for row in rows)}
 
 
@@ -218,16 +208,16 @@ def main(argv=None):
     subparsers = parser.add_subparsers(dest='operation', required=True)
     generate = subparsers.add_parser('generate')
     generate.add_argument('--input', required=True)
-    generate.add_argument('--model', default='qwen3-4b')
+    generate.add_argument('--model', default=DEFAULT_MODEL)
     generate.add_argument('--checkpoint')
     generate.add_argument('--local-model')
-    generate.add_argument('--cache-dir', default='.cache/huggingface')
+    generate.add_argument('--cache-dir')
     generate.add_argument('--offline', action='store_true')
     generate.add_argument('--mode', choices=['explicit', 'implicit'], default='implicit')
     generate.add_argument('--batch-size', type=int, default=1)
     generate.add_argument('--max-new-tokens', type=int, default=512)
     generate.add_argument('--context-length', type=int, default=8192)
-    generate.add_argument('--device', default='cuda')
+    generate.add_argument('--device', default='cuda:0')
     generate.add_argument('--seed', type=int, default=42)
     score = subparsers.add_parser('score')
     score.add_argument('--predictions', required=True)
@@ -236,9 +226,9 @@ def main(argv=None):
     judge.add_argument('--predictions', required=True)
     judge.add_argument('--model', default='teacher-strong')
     judge.add_argument('--local-model')
-    judge.add_argument('--cache-dir', default='.cache/huggingface')
+    judge.add_argument('--cache-dir')
     judge.add_argument('--offline', action='store_true')
-    judge.add_argument('--device', default='cuda')
+    judge.add_argument('--device', default='cuda:0')
     judge.add_argument('--context-length', type=int, default=8192)
     judge.add_argument('--max-new-tokens', type=int, default=256)
     calibrate = subparsers.add_parser('judge-agreement')

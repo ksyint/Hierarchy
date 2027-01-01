@@ -6,9 +6,10 @@ from pathlib import Path
 
 import torch
 
-from safety.data.korean import load_records
+from safety.data.korean import load_records, render_prompt
 from safety.models.learner import decision_logits, prompt_ids
-from safety.models.backbones import restore
+from safety.models.backbones import load_model, restore
+from safety.study import load_recipe
 from safety.data.validation import AnnotationCorpus
 
 from safety.evaluation.reports import (
@@ -22,7 +23,7 @@ class DecisionOptions:
     batch_size: int = 1
     max_new_tokens: int = 256
     generate_responses: bool = False
-    device: str = 'cuda'
+    device: str = 'cuda:0'
 
     def validate(self):
         if self.batch_size < 1 or self.max_new_tokens < 1:
@@ -32,11 +33,17 @@ class DecisionOptions:
 
 
 class DecisionEvaluator:
-    def __init__(self, checkpoint, options, local_model=None, cache_dir=None, offline=False):
+    def __init__(self, checkpoint, options, local_model=None, cache_dir=None, offline=False, model=None):
+        """Load a trained checkpoint, or the untrained backbone `model` when checkpoint is None."""
         options.validate()
         self.options = options
-        self.model, self.tokenizer, self.config = restore(checkpoint, options.device,
-            local_dir=local_model, cache_dir=cache_dir, offline=offline)
+        if checkpoint:
+            self.model, self.tokenizer, self.config = restore(checkpoint, options.device,
+                local_dir=local_model, cache_dir=cache_dir, offline=offline)
+        else:
+            self.config = load_recipe(Path(__file__).resolve().parents[2] / 'harm.yaml')
+            self.model, self.tokenizer = load_model(model, options.device, lora=False,
+                local_dir=local_model, cache_dir=cache_dir, offline=offline)
         self.model.eval()
 
     def probabilities(self, prompts):
@@ -45,8 +52,7 @@ class DecisionEvaluator:
         return logits.float().softmax(-1)[:, 1].tolist()
 
     def response(self, prompt):
-        prompt += '\n[WITHOUT_THINKING]\n'
-        ids = prompt_ids(self.tokenizer, prompt)
+        ids = prompt_ids(self.tokenizer, render_prompt(prompt, False))
         if len(ids) + self.options.max_new_tokens > self.config['max_length']:
             raise ValueError('Prompt plus generation budget exceeds the saved context length.')
         values = torch.tensor([ids], device=self.options.device)
@@ -84,9 +90,9 @@ def main(argv=None):
     parser.add_argument('--compare')
     parser.add_argument('--output', required=True)
     parser.add_argument('--local-model')
-    parser.add_argument('--cache-dir', default='.cache/huggingface')
+    parser.add_argument('--cache-dir')
     parser.add_argument('--offline', action='store_true')
-    parser.add_argument('--device', default='cuda')
+    parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--batch-size', type=int, default=1)
     parser.add_argument('--max-new-tokens', type=int, default=256)
     parser.add_argument('--responses', action='store_true')
@@ -106,7 +112,7 @@ def main(argv=None):
                                       args.local_model, args.cache_dir, args.offline)
         rows = []
         with (output / 'predictions.jsonl').open('w') as stream:
-            for row in evaluator.evaluate(load_records(args.data)):
+            for row in evaluator.evaluate(load_records(args.data, 'eval')):
                 rows.append(row)
                 stream.write(json.dumps(row, ensure_ascii=False) + '\n')
                 stream.flush()

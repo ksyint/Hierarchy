@@ -8,7 +8,8 @@ from pathlib import Path
 import yaml
 
 
-POLICIES = ('full', 'no_curriculum', 'fixed_schedule', 'no_margin_decay', 'no_ccr', 'explicit_only', 'implicit_only')
+POLICIES = ('full', 'standard_dpo', 'no_curriculum', 'no_harm', 'no_ccr', 'no_margin_decay', 'fixed_schedule',
+            'explicit_only', 'implicit_only')
 
 
 def configure_ablation(config, name='full'):
@@ -16,15 +17,17 @@ def configure_ablation(config, name='full'):
         raise ValueError(f'Unknown ablation {name}.')
     result = copy.deepcopy(config)
     options = {'name': name, 'schedule': 'competence', 'reasoning': 'fade'}
-    if name == 'no_curriculum':
+    if name in ('no_curriculum', 'standard_dpo'):
         options['schedule'] = 'all_levels'
-    elif name == 'fixed_schedule':
+    if name in ('no_harm', 'standard_dpo'):
+        result['curriculum']['gamma0'] = 0.0
+    if name in ('no_ccr', 'standard_dpo'):
+        result['lambda_ccr'] = 0.0
+    if name == 'fixed_schedule':
         options['schedule'] = 'fixed'
         options['unlock_epochs'] = [0, 16, 32]
     elif name == 'no_margin_decay':
         result['curriculum']['kappa'] = 0.0
-    elif name == 'no_ccr':
-        result['lambda_ccr'] = 0.0
     elif name == 'explicit_only':
         options['reasoning'] = 'explicit'
     elif name == 'implicit_only':
@@ -44,14 +47,16 @@ class CurriculumPolicy:
         if reasoning not in ('fade', 'explicit', 'implicit'):
             raise ValueError('Invalid reasoning schedule.')
         if mode == 'all_levels':
-            self.base.unlock_epoch = {1: 0, 2: 0, 3: 0}
+            self.base.unlock_epoch = {level: 0 for level in self.base.levels}
         elif mode == 'fixed':
             epochs = self.options.get('unlock_epochs', [0, 16, 32])
             if len(epochs) != 3 or epochs[0] != 0 or any(not isinstance(e, int) or e < 0 for e in epochs):
                 raise ValueError('Three nonnegative unlock epochs starting at zero are required.')
             if epochs != sorted(epochs):
                 raise ValueError('Fixed unlock epochs must be ordered.')
-            self.base.unlock_epoch = dict(zip((1, 2, 3), epochs))
+            self.base.unlock_epoch = {level: round(start * self.base.scale)
+                                      for level, start in zip((1, 2, 3), epochs) if level in self.base.levels}
+            self.base.unlock_epoch[self.base.levels[0]] = 0
 
     def __getattr__(self, name):
         if name == 'base':
@@ -68,7 +73,7 @@ class CurriculumPolicy:
 
     def level_probabilities(self, epoch):
         if self.options.get('schedule') == 'all_levels':
-            return {1: 1 / 3, 2: 1 / 3, 3: 1 / 3}
+            return {level: 1 / len(self.base.levels) for level in self.base.levels}
         return self.base.level_probabilities(epoch)
 
     def explicit_probability(self, epoch):
@@ -86,8 +91,8 @@ class CurriculumPolicy:
 
 
 def replay_history(config, history):
-    from safety.models.learner import HierarchicalCurriculum
-    curriculum = CurriculumPolicy(HierarchicalCurriculum(**config['curriculum']), config.get('ablation'))
+    from safety.models.learner import build_curriculum
+    curriculum = build_curriculum(config)
     result = []
     for expected, row in enumerate(history):
         epoch = row['epoch']

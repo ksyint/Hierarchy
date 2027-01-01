@@ -1,0 +1,10 @@
+.git
+.cache
+.venv*
+**/__pycache__
+.pytest_cache
+data
+outputs
+checkpoints
+*.pt
+*.safetensors

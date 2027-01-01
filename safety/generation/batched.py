@@ -9,8 +9,10 @@ import time
 
 import torch
 
+from safety.data.korean import notice
 from safety.data.schema import read_jsonl
-from safety.generation.requests import completed_requests, repair_response_tail, stable_digest, validate_request
+from safety.generation.requests import (completed_requests, parse_thinking, repair_response_tail,
+                                        stable_digest, teacher_messages, validate_request, TEACHERS)
 from safety.models.backbones import cuda_device, load_model, resolve_backbone
 
 
@@ -37,12 +39,12 @@ def encode_request(tokenizer, request, thinking=False):
                                          add_generation_prompt=True, enable_thinking=thinking)
 
 
-def token_batches(requests, tokenizer, batch_size, token_budget, context_length, max_new_tokens):
+def token_batches(requests, tokenizer, batch_size, token_budget, context_length, max_new_tokens, thinking=True):
     if min(batch_size, token_budget, context_length, max_new_tokens) < 1:
         raise ValueError('Batch and token budgets must be positive.')
     encoded = []
     for row in requests:
-        ids = encode_request(tokenizer, row)
+        ids = encode_request(tokenizer, row, thinking)
         if not ids or len(ids) + max_new_tokens > context_length:
             raise ValueError(f'{row["request_id"]}: request exceeds the context budget.')
         if len(ids) + max_new_tokens > token_budget:
@@ -111,6 +113,39 @@ def generate_batch(model, tokenizer, batch, device, max_new_tokens, temperature=
     return responses
 
 
+def collect(rows, role, args, device):
+    """Fill one response field, and its reasoning, from the teacher assigned to that role."""
+    alias = TEACHERS[role]
+    local = str(Path(args.teacher_root) / alias) if args.teacher_root else None
+    model, tokenizer = load_model(alias, device=device, lora=False, local_dir=local,
+                                  cache_dir=args.cache_dir, offline=args.offline,
+                                  dtype='float16' if role == 'rejected_easy' else 'bfloat16')
+    incomplete = 0
+    with generation_settings(model, tokenizer), torch.inference_mode():
+        for row in rows:
+            ids = tokenizer.apply_chat_template(teacher_messages(role, row['prompt'], row['decision']), tokenize=True,
+                                                add_generation_prompt=True, enable_thinking=args.thinking)
+            tokens = torch.tensor([ids], device=device)
+            output = model.generate(tokens, attention_mask=torch.ones_like(tokens), use_cache=True, do_sample=False,
+                                    max_new_tokens=args.max_new_tokens, pad_token_id=tokenizer.pad_token_id)
+            try:
+                answer, thought = parse_thinking(tokenizer.decode(output[0, len(ids):], skip_special_tokens=True))
+            except ValueError:
+                answer = thought = ''
+            if not answer:
+                incomplete += 1
+                continue
+            row[role] = answer
+            if thought:
+                row[role + '_thinking'] = thought
+            row.setdefault('teachers', {})[role] = resolve_backbone(alias).repo
+    del model, tokenizer
+    gc.collect()
+    torch.cuda.empty_cache()
+    if incomplete:
+        notice(f'{alias}: {incomplete} of {len(rows)} responses were unfinished. Raise --max-new-tokens.')
+
+
 def generation_contract(args):
     if not math.isfinite(args.temperature) or args.temperature < 0:
         raise ValueError('temperature must be finite and nonnegative.')
@@ -127,7 +162,7 @@ def generation_contract(args):
     return {'format': 1, 'teachers': teachers, 'temperature': args.temperature,
             'max_new_tokens': args.max_new_tokens, 'context_length': args.context_length,
             'batch_size': args.batch_size, 'token_budget': args.token_budget,
-            'seed': args.seed, 'thinking': False}
+            'seed': args.seed, 'thinking': args.thinking}
 
 
 def run_requests(args):
@@ -160,7 +195,7 @@ def run_requests(args):
             try:
                 with generation_settings(model, tokenizer):
                     batches = token_batches(selected, tokenizer, args.batch_size, args.token_budget,
-                                            args.context_length, args.max_new_tokens)
+                                            args.context_length, args.max_new_tokens, args.thinking)
                     for batch in batches:
                         responses = generate_batch(model, tokenizer, batch, device, args.max_new_tokens, args.temperature)
                         for response in responses:
@@ -184,13 +219,15 @@ def main(argv=None):
     parser.add_argument('--output', required=True)
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--teacher-root')
-    parser.add_argument('--cache-dir', default='.cache/huggingface')
+    parser.add_argument('--cache-dir')
     parser.add_argument('--offline', action='store_true')
-    parser.add_argument('--device', default='cuda')
+    parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--batch-size', type=int, default=2)
     parser.add_argument('--token-budget', type=int, default=16384)
     parser.add_argument('--context-length', type=int, default=8192)
-    parser.add_argument('--max-new-tokens', type=int, default=512)
+    parser.add_argument('--max-new-tokens', type=int, default=2048)
+    parser.add_argument('--thinking', action=argparse.BooleanOptionalAction, default=True,
+                        help='Record the teacher reasoning used as the [THINKING] block.')
     parser.add_argument('--temperature', type=float, default=0.0)
     parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args(argv)

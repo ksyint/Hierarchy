@@ -7,6 +7,7 @@ from pathlib import Path
 
 from safety.data.korean import format_pair
 from safety.data.schema import normalize_record, read_jsonl, write_jsonl
+from safety.models.learner import prompt_ids as prefix_tokens
 
 
 def load_tokenizer(name, local=None, cache_dir=None, offline=False):
@@ -22,14 +23,6 @@ def load_tokenizer(name, local=None, cache_dir=None, offline=False):
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
     return tokenizer
-
-
-def prefix_tokens(tokenizer, prompt):
-    if getattr(tokenizer, 'chat_template', None):
-        return tokenizer.apply_chat_template([{'role': 'user', 'content': prompt}], tokenize=True,
-                                             add_generation_prompt=True, enable_thinking=False)
-    first = tokenizer.bos_token_id if tokenizer.bos_token_id is not None else tokenizer.eos_token_id
-    return [first] + tokenizer.encode(prompt, add_special_tokens=False)
 
 
 def sequence_contract(tokenizer, prompt, response, max_length):
@@ -131,9 +124,9 @@ def padding_estimate(lengths, batch_size):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', required=True)
-    parser.add_argument('--model', default='qwen3-4b')
+    parser.add_argument('--model', default='qwen3-1.7b')
     parser.add_argument('--local-model')
-    parser.add_argument('--cache-dir', default='.cache/huggingface')
+    parser.add_argument('--cache-dir')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--max-length', type=int, default=2048)
     parser.add_argument('--batch-size', type=int, default=4)

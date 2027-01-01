@@ -126,7 +126,7 @@ class ReviewPacket:
 
 
 def generate_candidates(args):
-    from koscope import collect
+    from safety.generation.batched import collect
     device = cuda_device(args.device)
     seeds = read_jsonl(args.seeds)
     for row in seeds:
@@ -165,10 +165,11 @@ def main(argv=None):
     generate.add_argument('--output', required=True)
     generate.add_argument('--resume', action='store_true')
     generate.add_argument('--teacher-root')
-    generate.add_argument('--cache-dir', default='.cache/huggingface')
+    generate.add_argument('--cache-dir')
     generate.add_argument('--offline', action='store_true')
-    generate.add_argument('--device', default='cuda')
-    generate.add_argument('--max-new-tokens', type=int, default=512)
+    generate.add_argument('--device', default='cuda:0')
+    generate.add_argument('--max-new-tokens', type=int, default=2048)
+    generate.add_argument('--thinking', action=argparse.BooleanOptionalAction, default=True)
     export = operations.add_parser('export')
     export.add_argument('--candidates', required=True)
     export.add_argument('--output', required=True)

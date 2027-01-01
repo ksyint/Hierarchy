@@ -10,7 +10,7 @@ import torch
 from safety.data.schema import read_jsonl, write_jsonl
 from safety.evaluation.generation import answer_batches
 from safety.generation.batched import generation_settings, padded_inputs, trim_generated
-from safety.models.backbones import cuda_device, load_model, restore
+from safety.models.backbones import DEFAULT_MODEL, cuda_device, load_model, restore
 
 
 def timing_summary(values):
@@ -101,12 +101,12 @@ def benchmark_report(records, device, settings):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', required=True)
-    parser.add_argument('--model', default='qwen3-4b')
+    parser.add_argument('--model', default=DEFAULT_MODEL)
     parser.add_argument('--checkpoint')
     parser.add_argument('--local-model')
-    parser.add_argument('--cache-dir', default='.cache/huggingface')
+    parser.add_argument('--cache-dir')
     parser.add_argument('--offline', action='store_true')
-    parser.add_argument('--device', default='cuda')
+    parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--modes', nargs='+', choices=['explicit', 'implicit'], default=['explicit', 'implicit'])
     parser.add_argument('--batch-size', type=int, default=1)
     parser.add_argument('--max-new-tokens', type=int, default=512)

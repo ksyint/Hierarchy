@@ -6,24 +6,7 @@ import math
 from pathlib import Path
 
 from safety.data.schema import normalize_record, read_jsonl, write_jsonl
-from safety.generation.requests import completed_requests, stable_digest
-
-
-def parse_thinking(text):
-    openings = ('<think>', '[THINKING]')
-    closings = ('</think>', '[/THINKING]')
-    for start, stop in zip(openings, closings):
-        if text.lstrip().startswith(start):
-            position = text.find(stop)
-            if position < 0:
-                raise ValueError('A response has an unterminated reasoning block.')
-            begin = text.index(start) + len(start)
-            thought = text[begin:position].strip()
-            answer = text[position + len(stop):].strip()
-            if not answer:
-                raise ValueError('Reasoning-only responses cannot form a preference pair.')
-            return answer, thought
-    return text.strip(), ''
+from safety.generation.requests import completed_requests, parse_thinking, stable_digest
 
 
 def review_index(rows):

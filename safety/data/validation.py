@@ -201,6 +201,7 @@ def annotation_agreement(records, additional_paths):
 
 def tokenization_inventory(records, model_name, local_model, cache, offline, max_length):
     from transformers import AutoTokenizer
+    from safety.data.korean import render_prompt
     from safety.models.learner import prompt_ids
     from safety.models.backbones import resolve_backbone
     if max_length < 2:
@@ -215,7 +216,7 @@ def tokenization_inventory(records, model_name, local_model, cache, offline, max
     rows = []
     totals = Counter(prompt_truncations=0)
     for record in records:
-        prompts = [('plain', record['prompt'] + '\n[WITHOUT_THINKING]\n'), ('explicit', record['prompt'])]
+        prompts = [('plain', render_prompt(record['prompt'], False)), ('explicit', record['prompt'])]
         for form, prompt in prompts:
             prefix = len(prompt_ids(tokenizer, prompt))
             for field in ('chosen', 'rejected_easy', 'rejected_hard'):
@@ -246,7 +247,7 @@ def main(argv=None):
     parser.add_argument('--agreement', action='append', default=[])
     parser.add_argument('--tokenizer')
     parser.add_argument('--local-model')
-    parser.add_argument('--cache-dir', default='.cache/huggingface')
+    parser.add_argument('--cache-dir')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--context-length', type=int, default=2048)
     args = parser.parse_args(argv)

@@ -1,0 +1,19 @@
+services:
+  koscope:
+    build: .
+    image: koscope
+    user: "${UID:-1000}:${GID:-1000}"
+    ipc: host
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ./data:/workspace/Hierarchy/data
+      - ./outputs:/workspace/Hierarchy/outputs
+      - ${HF_CACHE:-./.cache/huggingface}:/cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU:-0}"]
+              capabilities: [gpu]

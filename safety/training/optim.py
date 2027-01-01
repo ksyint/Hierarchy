@@ -96,15 +96,17 @@ def gradient_statistics(model):
 
 
 def optimizer_update(model, optimizer, maximum_norm=1.0, inspect=False):
+    """Clip and step. Returns the gradient norm, or None when the step is skipped as nonfinite."""
     if not math.isfinite(maximum_norm) or maximum_norm <= 0:
         raise ValueError('Gradient clipping norm must be finite and positive.')
-    statistics = gradient_statistics(model) if inspect else None
-    if statistics and statistics['nonfinite']:
+    if inspect:
+        print(json.dumps({'gradients': gradient_statistics(model)}))
+    norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), maximum_norm))
+    if not math.isfinite(norm):
         optimizer.zero_grad(set_to_none=True)
-        raise FloatingPointError(f'Nonfinite gradients in {statistics["nonfinite"][:8]}')
-    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), maximum_norm, error_if_nonfinite=True)
+        return None
     optimizer.step()
-    return {'gradient_norm': float(norm.detach()), 'details': statistics}
+    return norm
 
 
 def estimate_optimizer_memory(model, optimizer_bits=32):

@@ -1,13 +1,11 @@
 """Typed SFT-to-DPO study plans and curriculum trajectory summaries."""
 import argparse
-import ast
 import csv
 from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
 from pathlib import Path
-from pprint import pformat
 import shlex
 import subprocess
 import sys
@@ -19,61 +17,11 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def catalog_layout(paths):
-    layout = {Path(path): Path(path) for path in paths}
-    directories = sorted({parent for path in layout for parent in path.parents if parent != Path('.')},
-                         key=lambda path: (-len(path.parts), str(path)))
-    for directory in directories:
-        direct = {path for path in layout.values() if path.parent == directory}
-        candidates = sorted(key for key, path in layout.items()
-                            if directory in path.parents and path.parent != directory)
-        for key in candidates:
-            if len(direct) >= 2:
-                break
-            current = layout[key]
-            if sum(path.parent == current.parent for path in layout.values()) <= 2:
-                continue
-            destination = directory / '--'.join(current.relative_to(directory).parts)
-            if destination in layout.values():
-                raise ValueError(f'Conflicting recipe destination: {destination}')
-            layout[key] = destination
-            direct.add(destination)
-    return layout
-
-
-def load_recipe(path: str | Path) -> dict:
-    path = Path(path)
-    if path.suffix in ('.yaml', '.yml'):
-        config = yaml.safe_load(path.read_text())
-    elif path.suffix == '.py':
-        body = ast.parse(path.read_text(), filename=str(path)).body
-        if len(body) != 1 or not isinstance(body[0], ast.Assign):
-            raise ValueError('A Python recipe contains only CONFIG = {...}.')
-        declaration = body[0]
-        if (len(declaration.targets) != 1 or not isinstance(declaration.targets[0], ast.Name)
-                or declaration.targets[0].id != 'CONFIG'):
-            raise ValueError('Name the recipe dictionary CONFIG.')
-        config = ast.literal_eval(declaration.value)
-    else:
-        raise ValueError(f'Expected a Python or YAML recipe: {path}')
+def load_recipe(path):
+    config = yaml.safe_load(Path(path).read_text(encoding='utf-8'))
     if not isinstance(config, dict):
         raise ValueError(f'Recipe must be a dictionary: {path}')
     return config
-
-
-def save_recipe(path: Path, config: dict):
-    text = ('CONFIG = ' + pformat(config, width=88, indent=4, sort_dicts=False) + '\n'
-            if path.suffix == '.py' else yaml.safe_dump(config, sort_keys=False))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    path.with_suffix('.yaml' if path.suffix == '.py' else '.py').unlink(missing_ok=True)
-
-
-def recipe_digest(path: Path) -> str:
-    if path.suffix != '.py':
-        return file_digest(path)
-    serialized = yaml.safe_dump(load_recipe(path), sort_keys=False)
-    return hashlib.sha256(serialized.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -160,7 +108,7 @@ def build_study(args):
                                 digest_inputs([selected[0], args.sft_data, args.validation])))
             initial = destination / 'last.pt'
         for path in selected:
-            key = recipe_digest(path)[:12]
+            key = file_digest(path)[:12]
             destination = root / args.model.replace('/', '--') / f'seed{seed}' / key / 'dpo'
             command = native_command('train', '--stage', 'dpo', '--checkpoint', initial,
                 '--config', path, '--data', Path(args.preferences).resolve(),
@@ -275,7 +223,7 @@ def main(argv=None):
     operations = parser.add_subparsers(dest='operation', required=True)
     plan = operations.add_parser('plan')
     plan.add_argument('--config', action='append', required=True)
-    plan.add_argument('--model', default='qwen3-4b')
+    plan.add_argument('--model', default='qwen3-1.7b')
     plan.add_argument('--sft-data')
     plan.add_argument('--sft-checkpoint')
     plan.add_argument('--preferences', required=True)
@@ -284,7 +232,7 @@ def main(argv=None):
     plan.add_argument('--local-model')
     plan.add_argument('--offline', action='store_true')
     plan.add_argument('--seeds', nargs='+', type=int, default=[42])
-    plan.add_argument('--device', default='cuda')
+    plan.add_argument('--device', default='cuda:0')
     plan.add_argument('--output', required=True)
     run = operations.add_parser('run')
     run.add_argument('--plan', required=True)

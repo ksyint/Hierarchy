@@ -183,9 +183,9 @@ def main(argv=None):
     merge.add_argument('--checkpoint', required=True)
     merge.add_argument('--destination', required=True)
     merge.add_argument('--local-model')
-    merge.add_argument('--cache-dir', default='.cache/huggingface')
+    merge.add_argument('--cache-dir')
     merge.add_argument('--offline', action='store_true')
-    merge.add_argument('--device', default='cuda')
+    merge.add_argument('--device', default='cuda:0')
     merge.add_argument('--shard-size', default='5GB')
     args = parser.parse_args(argv)
     if args.operation == 'inspect':

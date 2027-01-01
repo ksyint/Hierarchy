@@ -13,6 +13,14 @@ def config_fingerprint(config):
     return hashlib.sha256(data).hexdigest()
 
 
+def resume_identity(config):
+    """Settings that change the optimization path. Paths, logging and microbatching do not."""
+    ignored = {'pretrained', 'batch_size', 'log_every', 'inspect_gradients_every'}
+    identity = {key: value for key, value in config.items() if key not in ignored}
+    identity['model_name'] = config['pretrained']['model_name']
+    return json.loads(json.dumps(identity, sort_keys=True))
+
+
 def trainable_names(model):
     names = [name for name, parameter in model.named_parameters() if parameter.requires_grad]
     if not names:
@@ -49,11 +57,11 @@ def random_state():
 def restore_random(state):
     def tuples(value):
         return tuple(tuples(item) for item in value) if isinstance(value, (list, tuple)) else value
-    if len(state['cuda']) != torch.cuda.device_count():
-        raise ValueError('CUDA device visibility changed across resume.')
     random.setstate(tuples(state['python']))
     torch.random.set_rng_state(state['torch'].cpu())
-    torch.cuda.set_rng_state_all([value.cpu() for value in state['cuda']])
+    # Only dropout uses the CUDA generators, so a changed device list is not an error.
+    if len(state['cuda']) == torch.cuda.device_count():
+        torch.cuda.set_rng_state_all([value.cpu() for value in state['cuda']])
 
 
 def save_state(path, strategy, sampler, history, next_epoch):
@@ -91,10 +99,11 @@ def load_state(path, strategy, sampler):
     validate_state_payload(state)
     if state.get('format') != 'koscope-training-v1':
         raise ValueError('Use a training state produced by the epoch checkpoint writer.')
-    if state['stage'] != strategy.stage or state['total_steps'] != strategy.total_steps:
-        raise ValueError('Training stage or total step count changed across resume.')
-    if state['config_sha256'] != config_fingerprint(strategy.config):
-        raise ValueError('Training configuration changed across resume.')
+    before, after = resume_identity(state['config']), resume_identity(strategy.config)
+    changed = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
+    if state['stage'] != strategy.stage or changed or state['total_steps'] != strategy.total_steps:
+        raise ValueError(f'{path} belongs to another run (changed: {changed or ["stage"]}). '
+                         'Choose another --output, or pass --restart to discard it.')
     names = set(trainable_names(strategy.model))
     if names != set(state['model']):
         raise ValueError('The trainable parameter set changed across resume.')
@@ -191,30 +200,27 @@ def compare_states(first, second):
             'epoch_difference': right['next_epoch'] - left['next_epoch']}
 
 
-def save_inference_checkpoint(destination, strategy, epoch, score):
-    """Publish a validation-selected policy using the existing inference checkpoint format."""
-    import math
-    import uuid
-    if epoch < 0 or not math.isfinite(score):
-        raise ValueError('Checkpoint selection requires a valid epoch and finite validation score.')
+def save_inference_checkpoint(destination, strategy, row):
+    """Publish the validation-selected policy as best.pt and drop the one it replaces."""
+    import shutil
     destination = Path(destination)
-    relative = Path('selected') / f'epoch_{epoch:04d}_{uuid.uuid4().hex[:8]}' / 'pretrained'
-    weights = destination / relative
-    if weights.exists():
-        raise FileExistsError(f'Policy export already exists at {weights}.')
-    weights.mkdir(parents=True)
+    relative = Path('selected') / f'epoch_{row["epoch"]:04d}'
+    weights = destination / relative / 'pretrained'
+    weights.mkdir(parents=True, exist_ok=True)
     strategy.model.save_pretrained(weights, safe_serialization=True)
     strategy.tokenizer.save_pretrained(weights)
-    payload = {'format': 2, 'config': strategy.config, 'pretrained': relative.as_posix(),
-               'curriculum': strategy.curriculum.state_dict(), 'epoch': epoch,
-               'selection_metric': 'macro_level_validation_decision_accuracy', 'selection_score': score}
+    payload = {'format': 2, 'config': strategy.config, 'pretrained': (relative / 'pretrained').as_posix(),
+               'curriculum': strategy.curriculum.state_dict(), 'epoch': row['epoch'],
+               'selection_metric': row['selection_metric'], 'selection_score': row['selection_score']}
     temporary = destination / 'best.pt.partial'
     try:
         torch.save(payload, temporary)
         temporary.replace(destination / 'best.pt')
     finally:
         temporary.unlink(missing_ok=True)
-    return {'checkpoint': str(destination / 'best.pt'), 'epoch': epoch, 'score': score}
+    for stale in (destination / 'selected').glob('epoch_*'):
+        if stale.name != relative.name:
+            shutil.rmtree(stale)
 
 
 def main(argv=None):

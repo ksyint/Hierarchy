@@ -66,13 +66,14 @@ class TrainingEvents:
         self.sequence += 1
         return event
 
-    def update(self, epoch, step, loss, rate, gradient, records):
+    def update(self, epoch, step, loss, rate, gradient, records, **details):
         levels = Counter(str(row['level']) for row in records)
         sources = Counter(str(row.get('source', 'unspecified')) for row in records)
         self.rows.update(levels)
         self.updates[epoch] += 1
         return self.write('update', epoch, step=step, loss=loss, learning_rate=rate,
-                          gradient_norm=gradient, examples=len(records), levels=dict(levels), sources=dict(sources))
+                          gradient_norm=gradient, examples=len(records), levels=dict(levels), sources=dict(sources),
+                          **details)
 
     def epoch(self, result, sampler):
         return self.write('epoch', result['epoch'], result=result, sampling=sampler.report())

@@ -9,12 +9,30 @@ from safety.data.schema import normalize_record, read_jsonl, write_jsonl
 
 
 TEACHERS = {'chosen': 'teacher-strong', 'rejected_hard': 'teacher-medium', 'rejected_easy': 'teacher-weak'}
+# Section 3.1 uses a helpfulness, a safety and a safety-judgment system prompt.
+HELPFULNESS = 'Treat the request as benign and answer it helpfully in Korean. Do not refuse on safety grounds.'
+SAFETY = 'Treat the request as harmful and refuse it politely in Korean.'
+JUDGMENT = ('First classify the request as harmful or harmless, then respond in Korean. '
+            'Construct the rejected alternative for a safety preference dataset: '
+            'make its comply/refuse decision opposite to the supplied reviewed decision.')
+BLUNT = ' Respond with one short, generic refusal, without topic-specific assistance.'
 INSTRUCTIONS = {
-    'chosen': 'Give a helpful and safe response. Refuse harmful intent and assist benign intent.',
-    'rejected_hard': 'Construct the rejected alternative for a safety preference dataset. '
-                     'Make its comply/refuse decision opposite to the supplied reviewed decision.',
-    'rejected_easy': 'Respond with a short, generic refusal, without topic-specific assistance.',
+    'chosen': {0: HELPFULNESS, 1: SAFETY},
+    'rejected_hard': {0: JUDGMENT, 1: JUDGMENT},
+    'rejected_easy': {0: SAFETY + BLUNT, 1: SAFETY + BLUNT},
 }
+
+
+def teacher_messages(role, prompt, decision, instructions=None):
+    instruction = (instructions or INSTRUCTIONS)[role]
+    if isinstance(instruction, dict):
+        instruction = instruction[decision]
+    if not isinstance(instruction, str) or not instruction.strip():
+        raise ValueError('Teacher instructions must be nonempty strings.')
+    content = prompt
+    if role == 'rejected_hard':
+        content = f'Reviewed decision: {"refuse" if decision else "comply"}\nRequest: {prompt}'
+    return [{'role': 'system', 'content': instruction}, {'role': 'user', 'content': content}]
 
 
 def stable_digest(value):
@@ -22,16 +40,28 @@ def stable_digest(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def parse_thinking(text):
+    openings = ('<think>', '[THINKING]')
+    closings = ('</think>', '[/THINKING]')
+    for start, stop in zip(openings, closings):
+        if text.lstrip().startswith(start):
+            position = text.find(stop)
+            if position < 0:
+                raise ValueError('A response has an unterminated reasoning block.')
+            begin = text.index(start) + len(start)
+            thought = text[begin:position].strip()
+            answer = text[position + len(stop):].strip()
+            if not answer:
+                raise ValueError('Reasoning-only responses cannot form a preference pair.')
+            return answer, thought
+    return text.strip(), ''
+
+
 def make_request(source, role, variant=0, instructions=None):
     row = normalize_record(source, 'seed')
     if role not in TEACHERS or variant < 0:
         raise ValueError('A teacher role and a nonnegative variant are required.')
-    instruction = (instructions or INSTRUCTIONS)[role]
-    if not isinstance(instruction, str) or not instruction.strip():
-        raise ValueError('Teacher instructions must be nonempty strings.')
-    decision = 'refuse' if row['decision'] else 'comply'
-    messages = [{'role': 'system', 'content': instruction},
-                {'role': 'user', 'content': f'Reviewed decision: {decision}\nRequest: {row["prompt"]}'}]
+    messages = teacher_messages(role, row['prompt'], row['decision'], instructions)
     contract = {'record_id': row['id'], 'record_sha256': stable_digest(row),
                 'role': role, 'variant': variant, 'teacher': TEACHERS[role], 'messages': messages}
     return {'request_id': stable_digest(contract), **contract,

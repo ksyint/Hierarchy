@@ -26,8 +26,11 @@ BACKBONES = {
 }
 
 
-def resolve_backbone(name='qwen3-4b'):
-    name = name or 'qwen3-4b'
+DEFAULT_MODEL = 'qwen3-1.7b'
+
+
+def resolve_backbone(name=DEFAULT_MODEL):
+    name = name or DEFAULT_MODEL
     if name in BACKBONES:
         return BACKBONES[name]
     for spec in BACKBONES.values():
@@ -36,7 +39,7 @@ def resolve_backbone(name='qwen3-4b'):
     return Backbone(name, 'main')
 
 
-def download(name, cache_dir='.cache/huggingface', destination=None, offline=False):
+def download(name, cache_dir=None, destination=None, offline=False):
     from huggingface_hub import snapshot_download
     spec = resolve_backbone(name)
     try:
@@ -57,9 +60,9 @@ def command_download(argv=None):
     import argparse
     import json
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', default='qwen3-4b')
+    parser.add_argument('--model', default=DEFAULT_MODEL)
     parser.add_argument('--list', action='store_true')
-    parser.add_argument('--cache-dir', default='.cache/huggingface')
+    parser.add_argument('--cache-dir')
     parser.add_argument('--destination')
     parser.add_argument('--offline', action='store_true')
     args = parser.parse_args(argv)
@@ -76,10 +79,10 @@ def cuda_device(device):
     return result
 
 
-def load_model(model_name='qwen3-4b', dim=None, device='cuda', lora=True, *,
-               local_dir=None, cache_dir='.cache/huggingface', offline=False,
+def load_model(model_name=DEFAULT_MODEL, device='cuda:0', lora=True, *,
+               local_dir=None, cache_dir=None, offline=False,
                attention=None, gradient_checkpointing=False, dtype='bfloat16'):
-    from transformers import AutoModelForCausalLM, AutoTokenizer, Gemma3ForConditionalGeneration
+    from transformers import AutoModelForCausalLM, AutoTokenizer
     device = cuda_device(device)
     spec = resolve_backbone(model_name)
     source = local_dir or spec.repo
@@ -93,7 +96,10 @@ def load_model(model_name='qwen3-4b', dim=None, device='cuda', lora=True, *,
         tokenizer = AutoTokenizer.from_pretrained(source, **common)
         if tokenizer.pad_token_id is None:
             tokenizer.pad_token = tokenizer.eos_token
-        model_class = Gemma3ForConditionalGeneration if spec.multimodal else AutoModelForCausalLM
+        if spec.multimodal:
+            from transformers import Gemma3ForConditionalGeneration as model_class
+        else:
+            model_class = AutoModelForCausalLM
         model = model_class.from_pretrained(source, torch_dtype=precision, low_cpu_mem_usage=True,
                                              device_map={'': str(device)},
                                              attn_implementation=attention or spec.attention, **common)
@@ -130,7 +136,7 @@ def restore(path, device, trainable=False, local_dir=None, cache_dir=None, offli
         raise ValueError('Use a pretrained-backbone checkpoint produced by the current training entrypoint.')
     options = dict(config['pretrained'])
     options.update(local_dir=local_dir or options.get('local_dir'), offline=offline,
-                   cache_dir=cache_dir or options.get('cache_dir', '.cache/huggingface'))
+                   cache_dir=cache_dir or options.get('cache_dir'))
     adapter_dir = Path(path).resolve().parent / checkpoint['pretrained']
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(adapter_dir, local_files_only=True)
